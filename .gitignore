@@ -1,15 +1,32 @@
-﻿# Environment variables and secrets
+# Secrets and environment files
 .env
 .env.*
 !.env.example
 
-# Dependencies
+# Dependencies and build output
 node_modules/
-
-# Build output and caches
 dist/
 .vite/
 coverage/
 
-# Local ZIP archives and temporary files
+# Logs and local files
+*.log
+*.zip
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Editor / OS temporary files
+*.swp
+*.tmp
+*.bak
+*.backup
+
+.interviewai-backup-*/
+.vercel/
+.env
+.env.*
+!.env.example
+node_modules/
+dist/
 *.zip

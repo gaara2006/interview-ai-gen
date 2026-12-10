@@ -29,7 +29,11 @@ const Sidebar = () => {
     <aside className="flex w-full shrink-0 flex-col border-b border-white/[0.07] bg-[#08080e] lg:sticky lg:top-0 lg:h-dvh lg:w-[258px] lg:border-b-0 lg:border-r">
       <div className="relative flex items-center gap-3 px-4 py-4 sm:px-6 lg:py-7">
         <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-violet-500/25 to-fuchsia-500/10 text-violet-200 ring-1 ring-inset ring-violet-300/20 shadow-lg shadow-violet-950/20">
-          <FaMicrophone size={18} aria-hidden="true" />
+          <FaMicrophone
+  size={18}
+  aria-hidden="true"
+  className="animate-bounce"
+/>
         </div>
         <div>
           <p className="text-lg font-bold tracking-tight text-white">Interview<span className="text-violet-300">AI</span></p>

@@ -1,0 +1,50 @@
+import {useState} from 'react';
+
+const roles={
+  'Software Developer':['C','C++','Java','Python','JavaScript','Git','Data Structures','SQL','Testing'],
+  'Frontend Developer':['HTML','CSS','JavaScript','React','Accessibility','Git','REST APIs','Responsive Design'],
+  'Backend Developer':['Node.js','Express','Python','Java','SQL','MongoDB','REST APIs','Git','Testing'],
+  'Full Stack Developer':['React','JavaScript','Node.js','Express','MongoDB','SQL','REST APIs','Git'],
+  'Data Analyst':['Excel','SQL','Python','Pandas','Power BI','Tableau','Statistics','Data Visualization'],
+  'AI / ML Engineer':['Python','NumPy','Pandas','Scikit-learn','Statistics','Machine Learning','Git'],
+  'Cybersecurity':['Linux','Networking','Python','Security Fundamentals','Incident Response','Git'],
+  'Other':['Communication','Teamwork','Problem Solving','Git','Excel']
+};
+const fields=[['name','Full name'],['contact','Email, phone, city and portfolio links'],['summary','Professional summary'],['projects','Projects (title, tools and what you built)'],['experience','Experience / internships (role, company, dates and contributions)'],['education','Education (degree, college, dates)'],['certifications','Certifications and achievements']];
+const initial={name:'',contact:'',summary:'',projects:'',experience:'',education:'',certifications:'',skills:[]};
+const sectionsFor=(draft,level)=>[['Professional summary',draft.summary],['Technical skills',draft.skills.join(' · ')],...(level==='Experienced'?[['Experience',draft.experience],['Projects',draft.projects]]:[['Projects',draft.projects],['Experience',draft.experience]]),['Education',draft.education],['Certifications & achievements',draft.certifications]].filter(([,value])=>value.trim());
+const inputClass='mt-1 w-full rounded-lg border border-slate-600 bg-slate-950 p-3 text-sm text-white';
+export default function ResumeBuilder({role,setRole,level,setLevel,template,setTemplate}){
+  const [draft,setDraft]=useState(initial);
+  const [custom,setCustom]=useState('');
+  const [job,setJob]=useState('');
+  const [message,setMessage]=useState('');
+  const sections=sectionsFor(draft,level);
+  const add=skill=>{const clean=skill.trim();if(clean&&clean.length<=80)setDraft(d=>d.skills.some(x=>x.toLowerCase()===clean.toLowerCase())?d:{...d,skills:[...d.skills,clean]});};
+  const remove=skill=>setDraft(d=>({...d,skills:d.skills.filter(x=>x!==skill)}));
+  const check=[['Name and contact details',draft.name.trim()&&draft.contact.trim()],['Professional summary',draft.summary.trim()],['Relevant skills',draft.skills.length],['Projects or work experience',draft.projects.trim()||draft.experience.trim()],['Education',draft.education.trim()]];
+  const print=()=>{
+    setMessage('');if(!draft.name.trim()){setMessage('Enter your name before exporting.');return;}
+    const w=window.open('','_blank');if(!w){setMessage('Allow pop-ups to export your resume.');return;}
+    const doc=w.document;doc.title='Resume';const style=doc.createElement('style');style.textContent=`@page{size:A4;margin:15mm}body{font:11pt Arial,sans-serif;color:#111;line-height:1.4}h1{font-size:24pt;margin:0 0 4px}h2{font-size:12pt;margin:14px 0 4px;border-bottom:${template==='Modern'?'2px solid #334155':'1px solid #888'};break-after:avoid}p{white-space:pre-wrap;overflow-wrap:anywhere;margin:3px 0}section{margin-bottom:8px}`;doc.head.append(style);
+    const append=(parent,tag,text)=>{const el=doc.createElement(tag);el.textContent=text;parent.append(el);};
+    append(doc.body,'h1',draft.name);append(doc.body,'p',draft.contact);for(const [title,value] of sections){const el=doc.createElement('section');append(el,'h2',title);append(el,'p',value);doc.body.append(el);}w.focus();w.print();
+  };
+  const download=()=>{const url=URL.createObjectURL(new Blob([JSON.stringify({draft,role,level,template},null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='interviewai-resume-draft.json';a.click();window.setTimeout(()=>URL.revokeObjectURL(url),1000);};
+  const restore=async e=>{const file=e.target.files?.[0];if(!file)return;try{if(file.size>200000)throw new Error('Draft too large.');const saved=JSON.parse(await file.text());const d=saved.draft;if(!d||fields.some(([key])=>typeof d[key]!=='string'||d[key].length>10000)||!Array.isArray(d.skills)||d.skills.length>200||d.skills.some(x=>typeof x!=='string'||x.length>80))throw new Error('Invalid resume draft.');setDraft(Object.fromEntries([...fields.map(([k])=>[k,d[k]]),['skills',d.skills]]));if(Object.hasOwn(roles,saved.role))setRole(saved.role);if(['Fresher','Experienced'].includes(saved.level))setLevel(saved.level);if(['Classic','Modern'].includes(saved.template))setTemplate(saved.template);setMessage('Draft loaded.');}catch(err){setMessage(err.message);}finally{e.target.value='';}};
+  const jobLower=job.toLowerCase();const mentions=roles[role].filter(x=>jobLower.includes(x.toLowerCase())&&x.length>1);
+  return <div className="space-y-5">
+    <section className="rounded-2xl border border-violet-500/30 bg-slate-900 p-5"><h2 className="text-xl font-bold">Create a professional resume</h2><p className="mt-2 text-sm text-slate-300">Choose a role, add only skills you actually have, fill in your experience, and export a single-column resume. Your draft stays in this browser tab until you export it.</p><div className="mt-4 grid gap-3 sm:grid-cols-3"><label className="text-sm">Target role<select className={inputClass} value={role} onChange={e=>setRole(e.target.value)}>{Object.keys(roles).map(x=><option key={x}>{x}</option>)}</select></label><label className="text-sm">Experience<select className={inputClass} value={level} onChange={e=>setLevel(e.target.value)}><option>Fresher</option><option>Experienced</option></select></label><label className="text-sm">Template<select className={inputClass} value={template} onChange={e=>setTemplate(e.target.value)}><option>Classic</option><option>Modern</option></select></label></div></section>
+    <div className="grid items-start gap-5 xl:grid-cols-2">
+      <div className="space-y-4 rounded-2xl border border-slate-700 bg-slate-900 p-5">
+        {fields.slice(0,3).map(([key,label])=><label key={key} className="block text-sm">{label}<textarea rows={key==='summary'?4:2} className={inputClass} maxLength={10000} value={draft[key]} onChange={e=>setDraft(d=>({...d,[key]:e.target.value}))}/></label>)}
+        <div><h3 className="font-semibold">Select your skills</h3><p className="mb-3 text-xs text-slate-400">Suggestions for {role}; unselected skills are learning ideas, not resume claims.</p><div className="flex flex-wrap gap-2">{roles[role].map(x=><button key={x} type="button" aria-pressed={draft.skills.includes(x)} onClick={()=>draft.skills.includes(x)?remove(x):add(x)} className={`rounded-full border px-3 py-1.5 text-sm ${draft.skills.includes(x)?'border-violet-400 bg-violet-600':'border-slate-600 bg-slate-950'}`}>{draft.skills.includes(x)?'✓ ': '+ '}{x}</button>)}</div><div className="mt-3 flex gap-2"><input aria-label="Custom skill" className={inputClass} value={custom} maxLength={80} onChange={e=>setCustom(e.target.value)} placeholder="Add your own skill"/><button type="button" onClick={()=>{add(custom);setCustom('');}} className="rounded-lg bg-violet-600 px-4">Add</button></div><div className="mt-3 flex flex-wrap gap-2">{draft.skills.map(x=><button key={x} onClick={()=>remove(x)} className="rounded-md bg-slate-700 px-2 py-1 text-xs" aria-label={`Remove ${x}`}>{x} ×</button>)}</div></div>
+        {fields.slice(3).map(([key,label])=><label key={key} className="block text-sm">{label}<textarea rows={4} className={inputClass} maxLength={10000} value={draft[key]} onChange={e=>setDraft(d=>({...d,[key]:e.target.value}))}/></label>)}
+        <div className="flex flex-wrap gap-3"><button onClick={download} className="rounded-lg border border-slate-600 px-4 py-2">Save draft file</button><label className="cursor-pointer rounded-lg border border-slate-600 px-4 py-2">Load draft<input type="file" accept=".json" className="sr-only" onChange={restore}/></label></div>
+      </div>
+      <div className="space-y-4"><section className="rounded-2xl border border-slate-700 bg-slate-900 p-5"><div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold">Live preview</h3><button onClick={print} className="rounded-lg bg-violet-600 px-4 py-2">Print / Save PDF</button></div><div className="mt-4 min-h-96 overflow-hidden rounded-lg bg-white p-6 text-slate-900 break-words"><h2 className="text-2xl font-bold">{draft.name||'Your name'}</h2><p className="whitespace-pre-wrap text-sm">{draft.contact}</p>{sections.map(([title,value])=><div className="mt-4" key={title}><h3 className={`border-b ${template==='Modern'?'border-b-2 border-slate-700':'border-slate-400'} font-bold`}>{title}</h3><p className="mt-1 whitespace-pre-wrap text-sm">{value}</p></div>)}</div>{message&&<p role="status" className="mt-3 text-amber-200">{message}</p>}</section>
+      <section className="rounded-2xl border border-slate-700 bg-slate-900 p-5"><h3 className="font-semibold">Resume completeness · {check.filter(([,v])=>v).length}/{check.length}</h3><p className="mt-1 text-xs text-slate-400">Checklist only, not an ATS or hiring score.</p>{check.map(([label,done])=><p className="mt-2 text-sm" key={label}>{done?'✓':'○'} {label}</p>)}</section>
+      <section className="rounded-2xl border border-slate-700 bg-slate-900 p-5"><h3 className="font-semibold">Job keyword practice</h3><label className="text-sm">Paste job description<textarea rows={5} value={job} maxLength={12000} onChange={e=>setJob(e.target.value)} className={inputClass}/></label><p className="mt-2 text-xs text-slate-400">Simple role-keyword comparison, not a comprehensive match score.</p>{mentions.map(x=><p key={x} className="mt-1 text-sm">{draft.skills.some(y=>y.toLowerCase()===x.toLowerCase())?'✓ Selected':'○ Review / learn'} · {x}</p>)}{job.trim()&&!mentions.length&&<p className="mt-2 text-sm">No role-list keywords found.</p>}</section></div>
+    </div>
+  </div>;
+}

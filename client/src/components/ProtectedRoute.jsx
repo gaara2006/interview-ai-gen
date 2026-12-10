@@ -3,14 +3,13 @@ import { Navigate } from "react-router-dom";
 import { API_URL } from "../config/api";
 
 const ProtectedRoute = ({ children }) => {
-  const [status, setStatus] = useState("checking");
+  const [status, setStatus] = useState(() => localStorage.getItem("token") ? "checking" : "unauthenticated");
 
   useEffect(() => {
     let ignore = false;
     const token = localStorage.getItem("token");
 
     if (!token) {
-      setStatus("unauthenticated");
       return () => {
         ignore = true;
       };
@@ -35,7 +34,7 @@ const ProtectedRoute = ({ children }) => {
           localStorage.setItem("user", JSON.stringify(data.user));
           setStatus("authenticated");
         }
-      } catch (error) {
+      } catch {
         if (!ignore) {
           localStorage.removeItem("token");
           localStorage.removeItem("user");

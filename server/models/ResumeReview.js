@@ -13,6 +13,11 @@ const ResumeReviewSchema = new mongoose.Schema(
     missingSections: [{ type: String, maxlength: 500 }],
     projectFeedback: [{ type: String, maxlength: 700 }],
     rewrittenSummary: { type: String, maxlength: 3000, default: "" },
+    extractedText: {type:String,maxlength:20000,default:""},
+    targetJob: {type:String,maxlength:1000,default:""},
+    revisedResume: {type:String,maxlength:30000,default:""},
+    formattingIssues: [String], weakBullets: [String], sectionAnalysis: [String],
+    improvedBullets: [String], recommendedSkills: [String], recommendedStructure: [String],
     evaluatedAt: { type: Date, default: Date.now },
   },
   { timestamps: true }

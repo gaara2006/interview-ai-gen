@@ -81,7 +81,7 @@ function Signup() {
 
         alert("Account Created Successfully 🚀");
         navigate("/");
-      } catch (error) {
+      } catch {
         setServerError(
           "Server se connect nahi ho pa raha. Please try again."
         );

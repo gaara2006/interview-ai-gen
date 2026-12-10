@@ -15,6 +15,10 @@ const evaluationAnswerSchema = new mongoose.Schema(
     feedback: { type: String, required: true, maxlength: 3000 },
     strengths: { type: [String], default: [] },
     improvements: { type: [String], default: [] },
+    correct: { type: [String], default: [] },
+    missing: { type: [String], default: [] },
+    incorrect: { type: [String], default: [] },
+    studyTopic: String,
     improvedAnswer: { type: String, required: true, maxlength: 3000 },
   },
   { _id: false }
@@ -27,6 +31,9 @@ const evaluationSchema = new mongoose.Schema(
     strengths: { type: [String], default: [] },
     improvements: { type: [String], default: [] },
     answers: { type: [evaluationAnswerSchema], default: [] },
+    communication: { type: mongoose.Schema.Types.Mixed, default: null },
+    roadmap: { type: [String], default: [] },
+    nextInterview: String,
     model: { type: String, maxlength: 100 },
     evaluatedAt: { type: Date },
   },
@@ -46,6 +53,7 @@ const interviewSchema = new mongoose.Schema(
       enum: ["HR", "Technical", "Communication"],
       required: true,
     },
+    config: { type: mongoose.Schema.Types.Mixed, default: null },
     questions: {
       type: [answerSchema],
       validate: {

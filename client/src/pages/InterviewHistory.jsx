@@ -1,13 +1,19 @@
+import ReportDetails from "../components/ReportDetails";
 
 import { useEffect, useState } from "react";
 import DashboardLayout from "../layouts/DashboardLayout";
 import { API_URL } from "../config/api";
 
 const InterviewHistory = () => {
+  const [filters,setFilters]=useState({type:"",subject:"",date:"",score:""});
+  const filtered = session => (!filters.type||session.type===filters.type)&&(!filters.subject||[...(session.config?.domains||[]),session.config?.customSubject||""].join(" ").toLowerCase().includes(filters.subject.toLowerCase()))&&(!filters.date||new Date(session.completedAt||session.createdAt)>=new Date(filters.date))&&(!filters.score||(typeof session.evaluation?.overallScore==="number"&&session.evaluation.overallScore>=Number(filters.score)));
   const [sessions, setSessions] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [expandedSession, setExpandedSession] = useState(null);
+  const [retrying,setRetrying]=useState(null);
+  const [retryError,setRetryError]=useState('');
+  const regenerate=async(id)=>{setRetrying(id);setRetryError('');try{const r=await fetch(`${API_URL}/api/interviews/${id}/retry-evaluation`,{method:'POST',headers:{Authorization:`Bearer ${localStorage.getItem('token')}`}});const d=await r.json();if(!r.ok)throw new Error(d.message);setSessions(old=>old.map(x=>x._id===id?d.session:x));setExpandedSession(id);}catch(e){setRetryError(e.message||'Unable to regenerate feedback.');}finally{setRetrying(null);}};
 
   useEffect(() => {
     const controller = new AbortController();
@@ -97,6 +103,7 @@ const InterviewHistory = () => {
           </p>
         </section>
 
+        {retryError&&<p role="alert" className="rounded-xl border border-red-800 p-4 text-red-300">{retryError}</p>}
         {error && (
           <div
             role="alert"
@@ -106,6 +113,7 @@ const InterviewHistory = () => {
           </div>
         )}
 
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 rounded-xl border border-slate-700 p-4">{[['type','Category'],['subject','Subject'],['date','From date'],['score','Minimum score']].map(([k,label])=><label key={k} className="grid gap-1 text-sm text-slate-300">{label}{k==='type'?<select value={filters[k]} onChange={e=>setFilters(f=>({...f,[k]:e.target.value}))} className="rounded-lg bg-slate-900 p-2"><option value="">All</option><option>HR</option><option>Technical</option></select>:<input type={k==='date'?'date':k==='score'?'number':'text'} min={k==='score'?0:undefined} max={k==='score'?100:undefined} value={filters[k]} onChange={e=>setFilters(f=>({...f,[k]:e.target.value}))} className="rounded-lg bg-slate-900 p-2"/>}</label>)}</div>
         {loading ? (
           <div className="rounded-2xl border border-zinc-800 bg-zinc-900 p-6 text-slate-300">
             Loading your interview history...
@@ -121,7 +129,8 @@ const InterviewHistory = () => {
           </div>
         ) : (
           <section className="space-y-4">
-            {sessions.map((session) => {
+            {sessions.filter(filtered).length===0&&<p className="text-slate-400">No matching sessions.</p>}
+            {sessions.filter(filtered).map((session) => {
               const isExpanded = expandedSession === session._id;
               const questions = session.questions || [];
 
@@ -136,6 +145,7 @@ const InterviewHistory = () => {
                         {session.type || "Interview"}
                       </span>
 
+                      {session.config && <p className="mt-2 text-sm text-slate-300">{[...(session.config.domains||[]),session.config.customSubject,session.config.difficulty].filter(Boolean).join(" · ")}</p>}
                       <p className="mt-3 text-sm text-slate-400">
                         {formatDate(
                           session.completedAt || session.createdAt
@@ -166,12 +176,14 @@ const InterviewHistory = () => {
                       className="rounded-lg border border-zinc-700 px-4 py-2 text-sm font-medium text-white transition hover:bg-zinc-800"
                       aria-expanded={isExpanded}
                     >
-                      {isExpanded ? "Hide Answers" : "View Answers"}
+                      {isExpanded ? "Hide Answers" : "View Feedback & Answers"}
                     </button>
                   </div>
 
                   {isExpanded && (
                     <div className="mt-5 space-y-4 border-t border-zinc-800 pt-5">
+                      <ReportDetails evaluation={session.evaluation} questions={questions}/>
+                      {!session.evaluation&&<button disabled={Boolean(retrying)} onClick={()=>regenerate(session._id)} className="rounded-lg bg-violet-600 px-4 py-2 text-white disabled:opacity-50">{retrying===session._id?'Generating feedback…':'Regenerate AI feedback'}</button>}
                       {questions.length === 0 ? (
                         <p className="text-sm text-slate-400">
                           No questions were saved for this session.

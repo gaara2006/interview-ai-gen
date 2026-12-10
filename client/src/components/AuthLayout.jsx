@@ -1,4 +1,3 @@
-import { LuBrain } from "react-icons/lu";
 import { LuBrainCircuit } from "react-icons/lu";
 
 function AuthLayout({ title, subtitle, children }) {

@@ -118,6 +118,10 @@ const Dashboard = () => {
     return scores.length ? Math.round(scores.reduce((sum, score) => sum + score, 0) / scores.length) : null;
   }, [sessions]);
 
+  const scored=sessions.filter(s=>typeof s.evaluation?.overallScore==='number');
+  const bestScore=scored.length?Math.max(...scored.map(s=>s.evaluation.overallScore)):null;
+  const subjectScores=Object.create(null);for(const s of scored){for(const d of [...(s.config?.domains||[]),s.config?.customSubject].filter(Boolean)){(subjectScores[d]??=[]).push(s.evaluation.overallScore);}}
+  const subjectAverages=Object.entries(subjectScores).map(([subject,scores])=>({subject,score:Math.round(scores.reduce((a,b)=>a+b,0)/scores.length),count:scores.length})).sort((a,b)=>b.score-a.score);
   const typeStats = useMemo(() => {
     const counts = { HR: 0, Technical: 0, Communication: 0 };
     sessions.forEach((session) => {
@@ -203,6 +207,7 @@ const Dashboard = () => {
           <StatCard icon={FaTrophy} label="Average AI score" value={averageScore === null ? "—" : `${averageScore}%`} helper={averageScore === null ? "Complete an evaluated session" : "Across evaluated sessions"} tone="bg-sky-500/15 text-sky-300" loading={loading} />
         </section>
 
+        <section className="grid gap-4 lg:grid-cols-2"><article className="rounded-2xl border border-slate-700 bg-slate-900 p-5"><h2 className="font-semibold">Score trend</h2><p className="mt-2 text-sm text-slate-400">Best score: {bestScore===null?'—':`${bestScore}/100`}</p><div className="mt-4 flex h-28 items-end gap-2">{scored.slice(0,10).reverse().map(s=><div key={s._id||s.id} className="flex flex-1 flex-col justify-end text-center text-xs" title={`${s.evaluation.overallScore}/100`}><span>{s.evaluation.overallScore}</span><div className="rounded-t bg-violet-500" style={{height:`${s.evaluation.overallScore}px`}}/></div>)}</div><p className="text-xs text-slate-400">Latest 10 evaluated sessions, oldest to newest</p></article><article className="rounded-2xl border border-slate-700 bg-slate-900 p-5"><h2 className="font-semibold">Subject performance</h2><p className="text-xs text-slate-400">Average session score for interviews tagged with each subject; not an isolated skill score.</p>{subjectAverages.length===0?<p className="mt-3 text-sm text-slate-400">Complete an evaluated technical session.</p>:<div className="mt-3 space-y-2">{subjectAverages.map(d=><div key={d.subject}><div className="flex justify-between text-sm"><span>{d.subject}</span><span>{d.score}% · {d.count}</span></div><div className="h-2 rounded bg-slate-800"><div className="h-2 rounded bg-violet-500" style={{width:`${d.score}%`}}/></div></div>)}<p className="text-sm text-slate-300">Highest: {subjectAverages[0].subject} · Lowest: {subjectAverages.at(-1).subject}</p></div>}</article></section>
         <section className="grid gap-5 xl:grid-cols-[minmax(0,1.55fr)_minmax(340px,1fr)]">
           <article className="min-w-0 rounded-2xl border border-white/[0.07] bg-[#11111b] p-5 sm:p-6">
             <div className="flex flex-wrap items-start justify-between gap-3">
@@ -288,7 +293,7 @@ const Dashboard = () => {
             <article className="relative overflow-hidden rounded-2xl border border-violet-400/15 bg-gradient-to-br from-[#21123b] via-[#171327] to-[#11111b] p-5 sm:p-6">
               <div className="absolute -right-10 -top-10 h-36 w-36 rounded-full bg-violet-500/10 blur-2xl" />
               <div className="relative flex items-start gap-3"><div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-violet-400/15 text-violet-200"><FaBrain size={19} /></div><div><h2 className="font-semibold text-white">AI coach insight</h2><p className="mt-1 text-sm text-zinc-400">A useful next step based on your saved sessions.</p></div></div>
-              <p className="relative mt-4 text-sm leading-6 text-zinc-300">{latestFocus || (averageScore !== null ? `Your current average score is ${averageScore}%. Review the answer-by-answer feedback to choose one thing to improve in your next session.` : "After an evaluated interview, your latest improvement point will be highlighted here. For now, focus on giving clear answers with specific examples.")}</p>
+              <p className="relative mt-4 text-sm leading-6 text-zinc-300">{latestEvaluated?.evaluation?.nextInterview || latestFocus || (averageScore !== null ? `Your current average score is ${averageScore}%. Review the answer-by-answer feedback to choose one thing to improve in your next session.` : "After an evaluated interview, your latest improvement point will be highlighted here. For now, focus on giving clear answers with specific examples.")}</p>
               <button onClick={() => navigate("/history")} className="relative mt-4 inline-flex items-center gap-2 text-sm font-semibold text-violet-300 hover:text-violet-200">Review feedback <FaArrowRight size={11} /></button>
             </article>
 

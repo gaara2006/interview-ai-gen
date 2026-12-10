@@ -1,3 +1,6 @@
+import CameraFraming from "../components/CameraFraming";
+import InterviewConfig from "../components/InterviewConfig";
+import ReportDetails from "../components/ReportDetails";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import DashboardLayout from "../layouts/DashboardLayout";
@@ -14,7 +17,7 @@ import {
   FiX,
 } from "react-icons/fi";
 
-const MAX_QUESTIONS = 8;
+
 
 function AIIcon({ className = "h-10 w-10", alt = "AI interviewer" }) {
   return (
@@ -29,7 +32,7 @@ function AIIcon({ className = "h-10 w-10", alt = "AI interviewer" }) {
 const STARTERS = {
   HR: "Tell me about yourself and your current goals.",
   Technical: "Explain the four main principles of object-oriented programming.",
-  Communication: "Introduce yourself in a clear 60-second response.",
+
 };
 
 const formatDuration = (seconds) => {
@@ -125,6 +128,17 @@ export default function Interview() {
   const speechObjectUrlRef = useRef(null);
 
   const [type, setType] = useState("HR");
+  const [config,setConfig]=useState({hrType:'Fresher',domains:[],customSubject:'',experience:'Fresher',difficulty:'Medium',durationMinutes:15,questionCount:8,answerMode:'voice',coding:false,conceptual:true,practical:true});
+  const [resumes,setResumes]=useState([]);
+  const [resumeId,setResumeId]=useState('');
+  const [pendingNext,setPendingNext]=useState(false);
+  const pendingRef=useRef(false);
+  const deadlineRef=useRef(null);
+  const deadlineHandled=useRef(false);
+  const speakingRef=useRef(false);
+  const finalizingSpeechRef=useRef(false);
+  const MAX_QUESTIONS=config.questionCount;
+  useEffect(()=>{const controller=new AbortController();fetch(`${API_URL}/api/resumes/history`,{headers:{Authorization:`Bearer ${localStorage.getItem('token')}`},signal:controller.signal}).then(r=>r.ok?r.json():null).then(d=>{if(d)setResumes(d.reviews||[]);}).catch(()=>{});return()=>controller.abort();},[]);
   const [status, setStatus] = useState("ready");
   const [question, setQuestion] = useState(STARTERS.HR);
   const [transcript, setTranscript] = useState("");
@@ -136,6 +150,7 @@ export default function Interview() {
   const [finished, setFinished] = useState(null);
   const [loading, setLoading] = useState(false);
   const [cameraOn, setCameraOn] = useState(false);
+  const [cloudVoice,setCloudVoice]=useState(false);
   const [recognitionSupported, setRecognitionSupported] = useState(true);
   const [autoConversation, setAutoConversation] = useState(true);
   const [retryOpen, setRetryOpen] = useState({});
@@ -196,24 +211,26 @@ export default function Interview() {
     const wordCount = cleanText ? cleanText.split(/\s+/).length : 0;
 
     // Avoid auto-sending tiny fragments or a single accidental word.
-    if (!autoConversationRef.current || cleanText.length < 12 || wordCount < 3) {
+    if (speakingRef.current || !autoConversationRef.current || cleanText.length < 12 || wordCount < 3) {
       return;
     }
 
     autoSubmitTimerRef.current = window.setTimeout(() => {
       autoSubmitTimerRef.current = null;
-      if (!activeRef.current || loadingRef.current || !autoConversationRef.current) {
+      if (speakingRef.current || !activeRef.current || loadingRef.current || !autoConversationRef.current) {
         return;
       }
 
       // Stop capture, allow any last final speech result to arrive, then submit.
-      recognitionRef.current?.stop?.();
+      const recognition=recognitionRef.current;
+      if(!recognition){void submitAnswer();return;}
+      finalizingSpeechRef.current=true;
       autoSubmitTimerRef.current = window.setTimeout(() => {
         autoSubmitTimerRef.current = null;
-        if (activeRef.current && !loadingRef.current && autoConversationRef.current) {
-          void submitAnswer();
-        }
-      }, 250);
+        finalizingSpeechRef.current=false;
+        if (activeRef.current && !loadingRef.current && autoConversationRef.current && !speakingRef.current) void submitAnswer();
+      }, 650);
+      try{recognition.stop();}catch{finalizingSpeechRef.current=false;clearAutoSubmitTimer();void submitAnswer();}
     }, 1800);
   };
 
@@ -222,6 +239,7 @@ export default function Interview() {
     autoConversationRef.current = nextValue;
     setAutoConversation(nextValue);
     if (!nextValue) {
+      finalizingSpeechRef.current=false;
       clearAutoSubmitTimer();
       clearAutoListenTimer();
     }
@@ -264,18 +282,20 @@ export default function Interview() {
     if (!startedAt || status === "ready" || status === "finished") return undefined;
 
     const updateElapsedTime = () => {
-      setElapsedSeconds(Math.max(0, Math.floor((Date.now() - startedAt) / 1000)));
+      const elapsed=Math.max(0,Math.floor((Date.now()-startedAt)/1000));
+      setElapsedSeconds(elapsed);
+      if(elapsed>=config.durationMinutes*60&&!loadingRef.current&&!deadlineHandled.current){deadlineHandled.current=true;void deadlineRef.current?.();}
     };
 
     updateElapsedTime();
     const intervalId = window.setInterval(updateElapsedTime, 1000);
     return () => window.clearInterval(intervalId);
-  }, [startedAt, status]);
+  }, [startedAt, status, config.durationMinutes]);
 
   const scheduleListeningAfterSpeech = () => {
     if (!activeRef.current) return;
     setStatus("ready-to-answer");
-    if (!autoConversationRef.current || !recognitionSupported) return;
+    if (!autoConversationRef.current || !recognitionSupported || config.answerMode==='typed') return;
 
     clearAutoListenTimer();
     autoListenTimerRef.current = window.setTimeout(() => {
@@ -283,7 +303,7 @@ export default function Interview() {
       if (activeRef.current && autoConversationRef.current && !loadingRef.current) {
         startListening();
       }
-    }, 350);
+    }, 180);
   };
 
   const speakWithBrowserFallback = async (text) => {
@@ -298,6 +318,7 @@ export default function Interview() {
     window.speechSynthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(text);
     const preferredVoice = await getPreferredBrowserVoice();
+    if (!activeRef.current || mutedRef.current) return;
     if (preferredVoice) {
       utterance.voice = preferredVoice;
       utterance.lang = preferredVoice.lang || "en-IN";
@@ -322,8 +343,11 @@ export default function Interview() {
       return;
     }
 
+    finalizingSpeechRef.current=false;clearAutoSubmitTimer();clearAutoListenTimer();
+    const recognition=recognitionRef.current;recognitionRef.current=null;recognition?.stop?.();speakingRef.current=false;
     stopSpeech();
     setStatus("speaking");
+    if (!cloudVoice && "speechSynthesis" in window) { await speakWithBrowserFallback(cleanText); return; }
 
     const token = localStorage.getItem("token");
     const controller = new AbortController();
@@ -424,6 +448,7 @@ export default function Interview() {
         audio: false,
       });
 
+      if(!activeRef.current){stream.getTracks().forEach(track=>track.stop());return;}
       streamRef.current = stream;
       setCameraOn(true);
 
@@ -462,6 +487,8 @@ export default function Interview() {
   };
 
   const startListening = () => {
+    if(config.answerMode==='typed'||pendingRef.current||loadingRef.current||!activeRef.current)return;
+    if(recognitionRef.current)return;
     setError("");
     const SpeechRecognition =
       window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -482,8 +509,11 @@ export default function Interview() {
     recognitionRef.current = recognition;
     // transcriptRef stays authoritative; state may lag behind speech events.
 
-    recognition.onstart = () => setStatus("listening");
+    recognition.onstart = () => {if(recognitionRef.current===recognition&&!loadingRef.current)setStatus("listening");};
+    recognition.onspeechstart = () => {if(recognitionRef.current!==recognition)return;finalizingSpeechRef.current=false;speakingRef.current=true;clearAutoSubmitTimer();};
+    recognition.onspeechend = () => {if(recognitionRef.current!==recognition)return;speakingRef.current=false;if(!finalizingSpeechRef.current)scheduleAutoSubmit(transcriptRef.current);};
     recognition.onresult = (event) => {
+      if(recognitionRef.current!==recognition||loadingRef.current)return;
       let finalText = transcriptRef.current;
       let interim = "";
 
@@ -503,7 +533,7 @@ export default function Interview() {
 
       // Reset the silence timer for final and interim speech events so the
       // interviewer doesn't submit while the candidate is still talking.
-      scheduleAutoSubmit(finalText);
+      if(!finalizingSpeechRef.current){if(interim) clearAutoSubmitTimer(); else scheduleAutoSubmit(finalText);}
     };
 
     recognition.onerror = (event) => {
@@ -524,29 +554,43 @@ export default function Interview() {
     recognition.onend = () => {
       // Ignore an older recognizer ending after a newer listening session started.
       if (recognitionRef.current !== recognition) return;
+      recognitionRef.current=null;
+      speakingRef.current=false;
+      if(finalizingSpeechRef.current){finalizingSpeechRef.current=false;clearAutoSubmitTimer();if(activeRef.current&&!loadingRef.current&&autoConversationRef.current)void submitAnswer();return;}
+      if(!loadingRef.current&&autoSubmitTimerRef.current===null)scheduleAutoSubmit(transcriptRef.current);
       if (activeRef.current && !loadingRef.current) setStatus("ready-to-answer");
     };
 
     try {
       recognition.start();
     } catch {
+      recognitionRef.current=null;
       setError("Could not start microphone listening. Please try again, or type your answer instead.");
     }
   };
 
   const stopListening = () => {
-    recognitionRef.current?.stop?.();
+    finalizingSpeechRef.current=false;clearAutoSubmitTimer();
+    speakingRef.current=false;
+    const recognition=recognitionRef.current;recognitionRef.current=null;recognition?.stop?.();
     setStatus("ready-to-answer");
   };
 
   const startInterview = async () => {
+    if(loadingRef.current)return;
     setError("");
+    if(type==='Technical'&&!config.domains.length&&!config.customSubject.trim()){setError('Select at least one subject or enter a custom subject.');return;}
+    loadingRef.current=true;setLoading(true);
+    let firstQuestion;
+    try {const response=await fetch(`${API_URL}/api/interviews/first-question`,{method:'POST',headers:{'Content-Type':'application/json',Authorization:`Bearer ${localStorage.getItem('token')}`},body:JSON.stringify({type,config,resumeId})});const data=await response.json();if(!response.ok)throw new Error(data.message);firstQuestion=data.question;}catch(e){setError(e.message||'Unable to start AI interview.');return;}finally{loadingRef.current=false;setLoading(false);}
+    if(config.answerMode==='typed'){autoConversationRef.current=false;setAutoConversation(false);}
+    pendingRef.current=false;setPendingNext(false);deadlineHandled.current=false;
     setAnswers([]);
     answersRef.current = [];
     setTranscript("");
     transcriptRef.current = "";
-    questionRef.current = STARTERS[typeRef.current];
-    setQuestion(STARTERS[typeRef.current]);
+    questionRef.current = firstQuestion;
+    setQuestion(firstQuestion);
     setFinished(null);
     setElapsedSeconds(0);
     const startTimestamp = Date.now();
@@ -558,11 +602,10 @@ export default function Interview() {
     clearAutoSubmitTimer();
     clearAutoListenTimer();
 
-    // Request camera access in parallel; never make the first question wait for it.
-    if (!cameraOn) void enableCamera();
+    // Camera is optional and starts only when the candidate enables it.
 
     setStatus("speaking");
-    void speak(`Let's begin. ${STARTERS[type]}`);
+    void speak(`Let's begin. ${firstQuestion}`);
   };
 
   const getNextQuestion = async (currentAnswer, ending = false, history = answersRef.current) => {
@@ -581,6 +624,7 @@ export default function Interview() {
         answer: currentAnswer,
         history,
         ending,
+        config, resumeId,
       }),
     });
 
@@ -593,9 +637,9 @@ export default function Interview() {
   };
 
   const submitAnswer = async () => {
-    if (submittingRef.current || loadingRef.current) return;
+    if (submittingRef.current || loadingRef.current || pendingRef.current) return;
 
-    const cleanAnswer = (transcriptRef.current || transcript).trim();
+    const cleanAnswer = transcriptRef.current.trim();
 
     if (!cleanAnswer) {
       setError("Please speak or type an answer before submitting.");
@@ -618,22 +662,15 @@ export default function Interview() {
     transcriptRef.current = "";
 
     try {
-      if (updatedAnswers.length >= MAX_QUESTIONS) {
+      if (updatedAnswers.length >= MAX_QUESTIONS || Date.now()-startedAtRef.current>=config.durationMinutes*60000) {
         await finishInterview(updatedAnswers);
         return;
       }
 
-      let nextQuestion = "";
-      try {
-        nextQuestion = await getNextQuestion(cleanAnswer, false, updatedAnswers.slice(0, -1));
-      } catch (requestError) {
-        nextQuestion =
-          "Thanks for your answer. Can you give me a specific example or explain your reasoning in more detail?";
-        setError(
-          `${requestError.message} A temporary follow-up question will be used.`
-        );
-      }
-
+      let nextQuestion;
+      try { nextQuestion=await getNextQuestion(cleanAnswer,false,updatedAnswers.slice(0,-1)); }
+      catch(e){pendingRef.current=true;setPendingNext(true);setError(`${e.message} Retry next question or finish with saved answers.`);return;}
+      if(Date.now()-startedAtRef.current>=config.durationMinutes*60000){await finishInterview(updatedAnswers);return;}
       questionRef.current = nextQuestion;
       setQuestion(nextQuestion);
       speak(nextQuestion);
@@ -646,12 +683,15 @@ export default function Interview() {
     }
   };
 
+  const retryNext=async()=>{if(loadingRef.current)return;if(answersRef.current.length>=MAX_QUESTIONS){await finishInterview(answersRef.current);return;}loadingRef.current=true;setLoading(true);setError('');try{const last=answersRef.current.at(-1);const next=await getNextQuestion(last.answer,false,answersRef.current.slice(0,-1));if(Date.now()-startedAtRef.current>=config.durationMinutes*60000){await finishInterview(answersRef.current);return;}pendingRef.current=false;setPendingNext(false);questionRef.current=next;setQuestion(next);void speak(next);}catch(e){setError(e.message);}finally{loadingRef.current=false;setLoading(false);}};
   const finishInterview = async (finalAnswers = answers) => {
     clearAutoSubmitTimer();
     clearAutoListenTimer();
     loadingRef.current = true;
     setLoading(true);
     setError("");
+    stopSpeech(); stopListening();
+    streamRef.current?.getTracks().forEach(track=>track.stop());streamRef.current=null;setCameraOn(false);
 
     const durationSeconds = Math.max(
       0,
@@ -666,7 +706,7 @@ export default function Interview() {
           "Content-Type": "application/json",
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify({ type: typeRef.current, questions: finalAnswers, durationSeconds }),
+        body: JSON.stringify({ type: typeRef.current, questions: finalAnswers, durationSeconds, config:{...config,autoConversation:autoConversationRef.current} }),
       });
 
       const data = await response.json();
@@ -685,6 +725,7 @@ export default function Interview() {
       setRetryLoading({});
       setRetryErrors({});
       setFinished({
+        id: data.session?.id,
         type: typeRef.current,
         questions: finalAnswers,
         questionCount: finalAnswers.length,
@@ -693,6 +734,8 @@ export default function Interview() {
         evaluationStatus: data.session?.evaluationStatus,
       });
     } catch (saveError) {
+      pendingRef.current=true;setPendingNext(true);
+      answersRef.current=finalAnswers;setAnswers(finalAnswers);setTranscript("");transcriptRef.current="";
       setError(`${saveError.message} Your answers are still available; try ending again.`);
     } finally {
       loadingRef.current = false;
@@ -701,10 +744,11 @@ export default function Interview() {
   };
 
   const endInterview = async () => {
+    if(loadingRef.current)return;
     clearAutoSubmitTimer();
     clearAutoListenTimer();
     stopListening();
-    const currentAnswer = (transcriptRef.current || transcript).trim();
+    const currentAnswer = pendingRef.current ? "" : (transcriptRef.current || transcript).trim();
     const currentAnswers = answersRef.current;
     const finalAnswers = currentAnswer
       ? [...currentAnswers, { question: questionRef.current, answer: currentAnswer }]
@@ -718,7 +762,10 @@ export default function Interview() {
     await finishInterview(finalAnswers);
   };
 
+  deadlineRef.current=async()=>{if(!answersRef.current.length&&!transcriptRef.current.trim()){stopSpeech();stopListening();activeRef.current=false;streamRef.current?.getTracks().forEach(t=>t.stop());streamRef.current=null;setCameraOn(false);setStatus("ready");setStartedAt(null);setError("Time expired before an answer was submitted. Start a new session.");return;}await endInterview();};
+
   const reset = () => {
+    pendingRef.current=false;setPendingNext(false);
     activeRef.current = false;
     clearAutoSubmitTimer();
     clearAutoListenTimer();
@@ -789,8 +836,8 @@ export default function Interview() {
   };
 
   const statusLabel = loading
-    ? "AI is preparing the next question"
-    : ({
+    ? (answers.length>=MAX_QUESTIONS ? "Saving answers and evaluating" : "AI is preparing the next question")
+    : pendingNext ? "Answer saved · retry next question" : ({
       speaking: "AI is speaking",
       listening: autoConversation ? "Listening · pause to finish your answer" : "Listening to you",
       "ready-to-answer": "Ready for your answer",
@@ -1010,6 +1057,7 @@ export default function Interview() {
             </div>
 
             <div className="space-y-6 p-6 sm:p-8">
+              <ReportDetails evaluation={finished.evaluation} questions={finished.questions}/>
               {finished.evaluation ? (
                 <>
                   <div>
@@ -1039,7 +1087,7 @@ export default function Interview() {
                 </>
               ) : (
                 <p className="rounded-2xl border border-slate-700 bg-slate-950/70 p-5 leading-7 text-slate-300">
-                  Your answers were saved. Evaluation status: {finished.evaluationStatus || "pending"}. Check that GEMINI_API_KEY is configured on the server for AI feedback.
+                  Your answers were saved. Evaluation status: {finished.evaluationStatus || "pending"}. Open Interview History to regenerate feedback without repeating this session.
                 </p>
               )}
 
@@ -1211,11 +1259,11 @@ export default function Interview() {
 
                 <div className="mt-8">
                   <p className="mb-3 text-sm font-semibold text-slate-200">Choose your interview</p>
-                  <div className="grid gap-3 sm:grid-cols-3">
+                  <div className="grid gap-3 sm:grid-cols-2">
                     {[
                       { value: "HR", icon: "✦", title: "HR interview", detail: "Stories, strengths, goals" },
                       { value: "Technical", icon: "</>", title: "Technical", detail: "Concepts and problem-solving" },
-                      { value: "Communication", icon: "◉", title: "Communication", detail: "Fluency and clear speaking" },
+
                     ].map((option) => {
                       const selected = type === option.value;
                       return (
@@ -1237,12 +1285,13 @@ export default function Interview() {
                   </div>
                 </div>
 
+                <InterviewConfig type={type} config={config} onChange={setConfig} resumes={resumes} resumeId={resumeId} onResume={setResumeId}/>
                 <div className="mt-5 flex flex-col gap-4 rounded-2xl border border-slate-800 bg-slate-950/70 p-4 sm:flex-row sm:items-center sm:justify-between">
                   <div className="flex items-start gap-3">
                     <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-400/10 text-emerald-300">↗</span>
                     <div>
                       <p className="text-sm font-semibold text-slate-100">Automatic conversation</p>
-                      <p className="mt-1 max-w-sm text-xs leading-5 text-slate-400">AI starts listening after each question. After a complete spoken phrase, a 1.8-second pause sends it and continues the conversation.</p>
+                      <p className="mt-1 max-w-sm text-xs leading-5 text-slate-400">AI starts listening after each question. After a complete spoken phrase, a 3-second pause sends it and continues the conversation.</p>
                     </div>
                   </div>
                   <button
@@ -1267,9 +1316,10 @@ export default function Interview() {
 
                 <button
                   onClick={startInterview}
+                  disabled={loading}
                   className="mt-7 flex w-full items-center justify-center gap-3 rounded-2xl bg-gradient-to-r from-violet-600 via-indigo-600 to-blue-600 px-5 py-4 font-semibold shadow-xl shadow-violet-950/40 transition hover:-translate-y-0.5 hover:from-violet-500 hover:via-indigo-500 hover:to-blue-500 focus:outline-none focus:ring-2 focus:ring-violet-300 focus:ring-offset-2 focus:ring-offset-slate-900"
                 >
-                  Start interview <span aria-hidden="true">→</span>
+                  {loading ? "Generating first question…" : "Start interview"} <span aria-hidden="true">→</span>
                 </button>
                 <p className="mt-3 text-center text-xs leading-5 text-slate-500">Use your microphone or type your answers. Your browser handles voice input and playback, and AI feedback is generated after your session.</p>
               </div>
@@ -1302,7 +1352,7 @@ export default function Interview() {
             </div>
           </section>
         ) : (
-          <section className="grid items-start gap-5 2xl:grid-cols-[minmax(0,1.62fr)_minmax(360px,0.88fr)]">
+          <section className="grid items-start gap-5 lg:grid-cols-[minmax(0,1.25fr)_minmax(300px,1fr)]">
             <div className="min-w-0 space-y-4">
               <div className="flex flex-col justify-between gap-4 rounded-2xl border border-slate-700 bg-slate-900/90 p-4 sm:flex-row sm:items-center sm:px-5">
                 <div className="flex items-center gap-3">
@@ -1314,7 +1364,7 @@ export default function Interview() {
                         <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" /> Live interview
                       </span>
                     </div>
-                    <p className="mt-1 text-xs text-slate-400">Question {Math.min(answers.length + 1, MAX_QUESTIONS)} of {MAX_QUESTIONS} · {statusLabel}</p>
+                    <p className="mt-1 text-xs text-slate-400">Question {Math.min(answers.length + 1, MAX_QUESTIONS)} of {MAX_QUESTIONS} · {statusLabel} · {Math.max(0,config.durationMinutes*60-elapsedSeconds)}s left</p>
                   </div>
                 </div>
                 <div className="flex items-center gap-2 self-start sm:self-auto">
@@ -1331,106 +1381,35 @@ export default function Interview() {
                   </button>
                 </div>
               </div>
-              <div className="relative overflow-hidden rounded-3xl border border-violet-400/25 bg-slate-950 shadow-2xl shadow-violet-950/20">
-                <div className="relative flex min-h-[380px] flex-col items-center justify-center overflow-hidden px-5 py-10 sm:min-h-[480px] sm:px-8 lg:min-h-[530px]">
-                  <div className="pointer-events-none absolute -left-16 top-0 h-72 w-72 rounded-full bg-violet-600/15 blur-3xl" />
-                  <div className="pointer-events-none absolute -bottom-12 right-0 h-72 w-72 rounded-full bg-blue-600/10 blur-3xl" />
-                  <div className="relative z-10 flex max-w-2xl flex-col items-center text-center">
-                    <div className={`ai-avatar-stage ${status === "speaking" ? "ai-avatar-stage--speaking" : status === "listening" ? "ai-avatar-stage--listening" : "ai-avatar-stage--idle"}`}>
-                      <div className="ai-avatar-frame">
-                        <AIIcon className="h-full w-full" />
-                      </div>
-                    </div>
-                    <div className="mt-6 inline-flex items-center gap-2 rounded-full border border-white/10 bg-slate-900/80 px-3 py-2 text-xs font-semibold text-slate-200">
-                      <span className={`h-2 w-2 rounded-full ${status === "speaking" ? "animate-pulse bg-violet-300" : status === "listening" ? "animate-pulse bg-emerald-300" : "bg-slate-500"}`} />
-                      {statusLabel}
-                    </div>
-                    <h2 className="mt-5 text-2xl font-bold text-white sm:text-3xl">Your AI interviewer</h2>
-                    <p className="mt-3 max-w-xl text-base leading-7 text-slate-200">{question}</p>
-                    <div
-                      className={`ai-voice-wave ai-voice-wave--${status === "speaking" ? "speaking" : status === "listening" ? "listening" : "idle"} mt-7`}
-                      role="img"
-                      aria-label={status === "speaking" ? "AI voice waveform animation" : status === "listening" ? "Microphone listening animation" : "Voice activity indicator"}
-                    >
-                      {Array.from({ length: 21 }, (_, bar) => (
-                        <span
-                          key={bar}
-                          className="ai-voice-wave__bar"
-                          aria-hidden="true"
-                          style={{
-                            height: `${11 + (Math.sin((bar + 1) * 0.62) + 1) * 15}px`,
-                            "--bar-delay": `${(bar % 9) * -0.11}s`,
-                          }}
-                        />
-                      ))}
-                    </div>
-                    <p className="mt-4 text-xs text-slate-500">Speak naturally or type your answer. Your progress is saved when you finish the interview.</p>
-                  </div>
-
-                  <div className="absolute bottom-4 right-4 z-20 w-[104px] overflow-hidden rounded-2xl border border-white/15 bg-slate-900/90 shadow-xl sm:bottom-5 sm:right-5 sm:w-[150px]">
-                    <div className="relative aspect-[4/5]">
-                      <video
-                        ref={videoRef}
-                        autoPlay
-                        muted
-                        playsInline
-                        className={`absolute inset-0 h-full w-full object-cover ${cameraOn ? "block" : "hidden"}`}
-                      />
-                      {!cameraOn && (
-                        <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-gradient-to-br from-slate-800 to-slate-950 p-2 text-center">
-                          <span className="flex h-9 w-9 items-center justify-center rounded-full border border-slate-600 bg-slate-800 text-slate-200"><FiVideoOff className="h-4 w-4" aria-hidden="true" /></span>
-                          <span className="text-[10px] text-slate-300">Camera is off</span>
-                        </div>
-                      )}
-                      <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 to-transparent px-2 pb-2 pt-5">
-                        <p className="text-[10px] font-semibold text-white">You · Candidate</p>
-                        <p className="mt-0.5 text-[9px] text-slate-300">{cameraOn ? "Camera on" : "Camera off"}</p>
-                      </div>
-                    </div>
-                  </div>
+              <div className="grid gap-3 rounded-3xl border border-slate-700 bg-slate-950 p-3 sm:p-4">
+                <div className="relative aspect-video overflow-hidden rounded-2xl border border-slate-700 bg-slate-900">
+                  <video ref={videoRef} autoPlay muted playsInline className={`absolute inset-0 h-full w-full object-contain ${cameraOn?'block':'hidden'}`} style={{transform:'scaleX(-1)'}} />
+                  {!cameraOn&&<div className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-slate-300"><FiVideoOff size={28}/><button onClick={toggleCamera} className="rounded-lg border border-slate-600 px-4 py-2">Enable camera</button><p className="text-xs">Optional · never recorded by this app</p></div>}
+                  <div className="absolute bottom-3 left-3 rounded-lg bg-black/70 px-3 py-2 text-xs">You · Candidate</div>
+                  {cameraOn&&<CameraFraming videoRef={videoRef}/>}
                 </div>
+                <div className="relative flex aspect-video items-center justify-center overflow-hidden rounded-2xl border border-violet-400/30 bg-gradient-to-br from-slate-950 via-violet-950 to-blue-950">
+                  <div className={`ai-avatar-stage ${status==='speaking'?'ai-avatar-stage--speaking':'ai-avatar-stage--idle'}`}><div className="ai-avatar-frame"><AIIcon className="h-full w-full"/></div></div>
+                  <div className="absolute bottom-3 left-3 right-3 flex flex-wrap items-center justify-between gap-2 text-xs"><span className="rounded-lg bg-black/70 px-3 py-2">AI Interviewer · {loading?'Preparing…':statusLabel}</span><span className="rounded-lg bg-black/70 px-3 py-2">{cloudVoice?'Cloud voice':'Fast browser voice'}</span></div>
+                </div>
+                <label className="flex items-center gap-2 text-xs text-slate-300"><input type="checkbox" checked={cloudVoice} onChange={e=>setCloudVoice(e.target.checked)} disabled={loading||status==='speaking'}/> Use cloud voice (may take longer)</label>
               </div>
 
-              <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_auto]">
-                <div className="rounded-2xl border border-slate-700 bg-slate-900/90 p-4 sm:p-5">
-                  <div className="flex items-center justify-between gap-3">
-                    <div>
-                      <p className="text-sm font-semibold text-white">
-                        Ready for your answer
-                      </p>
-                      <p className="mt-1 text-xs text-slate-400">
-                        {status === "listening"
-                          ? "I'm listening. Speak clearly and take your time."
-                          : status === "speaking"
-                            ? "The AI interviewer is asking a question."
-                            : "Your microphone is ready when you are."}
-                      </p>
-                    </div>
-
-                    <span
-                      className={`rounded-full px-3 py-1.5 text-xs font-semibold ${status === "listening"
-                        ? "bg-emerald-400/10 text-emerald-300"
-                        : status === "speaking"
-                          ? "bg-violet-400/10 text-violet-200"
-                          : "bg-slate-800 text-slate-300"
-                        }`}
-                    >
-                      {status === "listening"
-                        ? "Listening"
-                        : status === "speaking"
-                          ? "Speaking"
-                          : "Ready"}
-                    </span>
+              <div className="min-w-0 space-y-3">
+                <div role="status" aria-live="polite" className="flex min-w-0 items-start gap-3 rounded-2xl border border-slate-700 bg-slate-900/90 p-4">
+                  <span aria-hidden="true" className={`mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full ${loading?'bg-amber-400 animate-pulse':status==='speaking'?'bg-violet-400 animate-pulse':status==='listening'?'bg-emerald-400 animate-pulse':'bg-slate-400'}`} />
+                  <div className="min-w-0 flex-1 break-words">
+                    <p className="text-sm font-semibold text-white">{statusLabel}</p>
+                    <p className="mt-1 text-xs leading-relaxed text-slate-400">{loading?'Your answers are safe while the AI processes your request.':pendingNext?'Retry the AI question or finish with your saved answers.':status==='speaking'?'Listen to the question before answering.':status==='listening'?'Speak clearly and pause when you finish.':config.answerMode==='typed'?'Type your answer in the conversation panel.':'Speak or type your answer when ready.'}</p>
                   </div>
                 </div>
-
-                <div className="grid grid-cols-2 gap-2 rounded-2xl border border-slate-700 bg-slate-900/90 p-3 sm:flex sm:flex-wrap sm:items-center sm:justify-center">
+                <div className="grid min-w-0 grid-cols-2 gap-2 rounded-2xl border border-slate-700 bg-slate-900/90 p-3 2xl:grid-cols-4">
                   <button
                     type="button"
                     onClick={toggleCamera}
                     aria-pressed={cameraOn}
                     title={cameraOn ? "Turn camera off" : "Turn camera on"}
-                    className={`inline-flex min-h-12 items-center justify-center gap-2 rounded-xl border px-3 py-3 text-xs font-semibold transition focus:outline-none focus:ring-2 focus:ring-violet-400/60 sm:min-w-[112px] ${cameraOn ? "border-emerald-400/30 bg-emerald-400/10 text-emerald-200" : "border-slate-700 bg-slate-950 text-slate-200 hover:border-violet-400"}`}
+                    className={`inline-flex min-h-12 items-center justify-center gap-2 rounded-xl border px-3 py-3 text-xs font-semibold transition focus:outline-none focus:ring-2 focus:ring-violet-400/60 min-w-0 ${cameraOn ? "border-emerald-400/30 bg-emerald-400/10 text-emerald-200" : "border-slate-700 bg-slate-950 text-slate-200 hover:border-violet-400"}`}
                   >
                     {cameraOn ? <FiCamera className="h-4 w-4" aria-hidden="true" /> : <FiVideoOff className="h-4 w-4" aria-hidden="true" />}
                     <span>{cameraOn ? "Camera on" : "Camera off"}</span>
@@ -1440,7 +1419,7 @@ export default function Interview() {
                     onClick={toggleMute}
                     aria-pressed={muted}
                     title={muted ? "Turn AI voice on" : "Mute AI voice"}
-                    className={`inline-flex min-h-12 items-center justify-center gap-2 rounded-xl border px-3 py-3 text-xs font-semibold transition focus:outline-none focus:ring-2 focus:ring-violet-400/60 sm:min-w-[112px] ${muted ? "border-rose-400/30 bg-rose-500/10 text-rose-200" : "border-slate-700 bg-slate-950 text-slate-200 hover:border-violet-400"}`}
+                    className={`inline-flex min-h-12 items-center justify-center gap-2 rounded-xl border px-3 py-3 text-xs font-semibold transition focus:outline-none focus:ring-2 focus:ring-violet-400/60 min-w-0 ${muted ? "border-rose-400/30 bg-rose-500/10 text-rose-200" : "border-slate-700 bg-slate-950 text-slate-200 hover:border-violet-400"}`}
                   >
                     {muted ? <FiVolumeX className="h-4 w-4" aria-hidden="true" /> : <FiVolume2 className="h-4 w-4" aria-hidden="true" />}
                     <span>{muted ? "Unmute AI" : "Mute AI"}</span>
@@ -1448,10 +1427,10 @@ export default function Interview() {
                   <button
                     type="button"
                     onClick={status === "listening" ? stopListening : startListening}
-                    disabled={loading}
+                    disabled={loading || status==='speaking' || config.answerMode==='typed'||pendingNext}
                     aria-pressed={status === "listening"}
                     title={status === "listening" ? "Pause microphone listening" : "Start microphone listening"}
-                    className={`inline-flex min-h-12 items-center justify-center gap-2 rounded-xl border px-3 py-3 text-xs font-semibold transition focus:outline-none focus:ring-2 focus:ring-violet-400/60 disabled:cursor-not-allowed disabled:opacity-50 sm:min-w-[112px] ${status === "listening" ? "border-rose-400/30 bg-rose-500/10 text-rose-200" : "border-slate-700 bg-slate-950 text-slate-200 hover:border-violet-400"}`}
+                    className={`inline-flex min-h-12 items-center justify-center gap-2 rounded-xl border px-3 py-3 text-xs font-semibold transition focus:outline-none focus:ring-2 focus:ring-violet-400/60 disabled:cursor-not-allowed disabled:opacity-50 min-w-0 ${status === "listening" ? "border-rose-400/30 bg-rose-500/10 text-rose-200" : "border-slate-700 bg-slate-950 text-slate-200 hover:border-violet-400"}`}
                   >
                     {status === "listening" ? <FiPause className="h-4 w-4" aria-hidden="true" /> : <FiMic className="h-4 w-4" aria-hidden="true" />}
                     <span>{status === "listening" ? "Pause" : "Listen"}</span>
@@ -1459,9 +1438,9 @@ export default function Interview() {
                   <button
                     type="button"
                     onClick={() => speak(question)}
-                    disabled={muted || loading}
+                    disabled={muted || loading || status === "speaking" || pendingNext}
                     title="Repeat the current question"
-                    className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl border border-slate-700 bg-slate-950 px-3 py-3 text-xs font-semibold text-slate-200 transition hover:border-violet-400 focus:outline-none focus:ring-2 focus:ring-violet-400/60 disabled:cursor-not-allowed disabled:opacity-40 sm:min-w-[112px]"
+                    className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl border border-slate-700 bg-slate-950 px-3 py-3 text-xs font-semibold text-slate-200 transition hover:border-violet-400 focus:outline-none focus:ring-2 focus:ring-violet-400/60 disabled:cursor-not-allowed disabled:opacity-40 min-w-0"
                   >
                     <FiRefreshCw className="h-4 w-4" aria-hidden="true" />
                     <span>Repeat</span>
@@ -1487,7 +1466,7 @@ export default function Interview() {
                 <div className="mt-3 flex items-center justify-between gap-3">
                   <span className="text-xs text-slate-500">{muted ? "AI voice muted" : "Question audio available"}</span>
                   <button
-                    disabled={muted || loading}
+                    disabled={muted || loading || status === "speaking" || pendingNext}
                     onClick={() => speak(question)}
                     className="rounded-lg border border-slate-700 px-3 py-2 text-xs font-semibold text-slate-200 transition hover:border-violet-400 disabled:cursor-not-allowed disabled:opacity-40"
                   >
@@ -1498,13 +1477,13 @@ export default function Interview() {
 
               <section className="rounded-2xl border border-slate-700 bg-slate-900/90 p-5 sm:p-6">
                 <div className="flex items-center justify-between gap-3">
-                  <h2 className="font-semibold">Live transcript</h2>
+                  <h2 className="font-semibold">Interview conversation</h2>
                   <span className="inline-flex items-center gap-2 rounded-full bg-emerald-400/10 px-2.5 py-1 text-[10px] font-semibold text-emerald-300">
                     <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" /> Live
                   </span>
                 </div>
-                <div className="mt-4 max-h-[300px] space-y-4 overflow-y-auto pr-1">
-                  {answers.slice(-3).map((item, index) => (
+                <div className="mt-4 max-h-[380px] space-y-4 overflow-y-auto pr-1">
+                  {answers.map((item, index) => (
                     <div key={`${item.question}-${answers.length - index}`} className="space-y-2 border-b border-slate-800 pb-4 last:border-0">
                       <div className="flex gap-2">
                         <span className="h-7 w-7 shrink-0 overflow-hidden rounded-full border border-violet-300/20"><AIIcon className="h-full w-full" /></span>
@@ -1522,13 +1501,13 @@ export default function Interview() {
                       </div>
                     </div>
                   ))}
-                  <div className="flex gap-2">
+                  {!pendingNext&&!loading&&<div className="flex gap-2">
                     <span className="h-7 w-7 shrink-0 overflow-hidden rounded-full border border-violet-300/20"><AIIcon className="h-full w-full" /></span>
                     <div className="min-w-0 flex-1">
                       <p className="text-[11px] font-semibold text-violet-200">AI Interviewer</p>
                       <p className="mt-1 text-xs leading-5 text-slate-300">{question}</p>
                     </div>
-                  </div>
+                  </div>}
                   {(transcript || status === "listening") && (
                     <div className="flex gap-2">
                       <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-slate-700 text-xs text-slate-200">You</span>
@@ -1546,12 +1525,15 @@ export default function Interview() {
                   <label htmlFor="spoken-answer" className="font-semibold">Your answer</label>
                   <span className="text-[11px] text-slate-500">{transcript.length}/2000</span>
                 </div>
+                {pendingNext && answers.length < MAX_QUESTIONS && elapsedSeconds < config.durationMinutes*60 && <button type="button" disabled={loading} onClick={retryNext} className="mb-3 rounded-lg bg-violet-600 px-4 py-2 text-white">Retry next AI question</button>}
                 <textarea
                   id="spoken-answer"
                   rows={4}
                   maxLength={2000}
+                  disabled={pendingNext || loading}
                   value={transcript}
                   onChange={(event) => {
+                    finalizingSpeechRef.current=false;clearAutoSubmitTimer();
                     setTranscript(event.target.value);
                     transcriptRef.current = event.target.value;
                   }}
@@ -1560,13 +1542,13 @@ export default function Interview() {
                 />
                 <button
                   onClick={submitAnswer}
-                  disabled={loading || !transcript.trim()}
+                  disabled={loading || pendingNext || !transcript.trim()}
                   className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-violet-600 to-blue-600 px-4 py-3 text-sm font-semibold transition hover:from-violet-500 hover:to-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  {loading ? "Preparing next question…" : autoConversation ? "Send answer now" : "Submit answer"} <span aria-hidden="true">→</span>
+                  {loading ? (answers.length>=MAX_QUESTIONS?"Evaluating answers…":"Preparing next question…") : autoConversation ? "Send answer now" : "Submit answer"} <span aria-hidden="true">→</span>
                 </button>
                 <p className="mt-2 text-[11px] leading-5 text-slate-500">
-                  {autoConversation ? "When speaking, a complete answer is sent after a short pause. You can also send it manually." : "You control when to submit your answer."}
+                  {autoConversation ? "When speaking, an answer is sent after about 1.8 seconds of detected silence. Use manual mode for longer thinking pauses. You can also send it manually." : "You control when to submit your answer."}
                 </p>
               </section>
 
