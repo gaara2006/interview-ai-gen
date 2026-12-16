@@ -41,12 +41,27 @@ async function generate(system,data,{json=true,timeout=60000,maxTokens,schema,re
   const input=JSON.stringify(data);
   const body=gemini?{systemInstruction:{parts:[{text:instruction}]},contents:[{role:'user',parts:[{text:input}]}],generationConfig:{...(maxTokens?{maxOutputTokens:maxTokens}:{}),...(json?{responseMimeType:'application/json',...(schema?{responseJsonSchema:schema}:{})}:{})}}:{model:s.model,messages:[{role:'system',content:instruction},{role:'user',content:input}],...(maxTokens?{max_tokens:maxTokens}:{}),...(json?{response_format:{type:'json_object'}}:{})};
   // Keep retries bounded and within the original total deadline; do not retry rejected credentials or quota.
-  const deadline=Date.now()+timeout;
-  let response;let schemaDowngraded=false;let transientRetries=0;
+    const deadline = Date.now() + timeout;
+    let response;
+    let schemaDowngraded = false;
+    let transientRetries = 0;
+    const maxRetries = Math.min(2, Math.max(0, Number(retries) || 0));
   for(;;){
     try{response=await fetch(url,{method:'POST',headers,body:JSON.stringify(body),signal:AbortSignal.timeout(Math.max(1,deadline-Date.now()))});}
-    catch{throw Object.assign(new Error(`${s.name.toUpperCase()} network error or timeout. Check your connection and retry.`),{statusCode:502});}
-    if(response.ok)break;
+    catch (error) {
+    if (transientRetries >= maxRetries || deadline - Date.now() < 2500) {
+    throw Object.assign(
+    new Error(`${s.name.toUpperCase()} network error or timeout. Check your connection and retry.`),
+    { statusCode: 502 }
+    );
+    }
+
+    const delay = Math.min(4000, 800 * (2 ** transientRetries));
+    transientRetries++;
+
+    await sleep(delay + Math.floor(Math.random() * 250));
+    continue;
+    }    if(response.ok)break;
     const detail=await response.json().catch(()=>({}));
     // Older model/API combinations may support JSON mode but not explicit JSON schema.
     // Downgrade only when the provider specifically names the schema as unsupported;
@@ -56,9 +71,20 @@ async function generate(system,data,{json=true,timeout=60000,maxTokens,schema,re
       schemaDowngraded=true;delete body.generationConfig.responseJsonSchema;console.warn('Gemini does not accept responseJsonSchema; retrying validated JSON mode.');continue;
     }
     const failure=providerError(s.name,response.status,detail);
-    if(transientRetries>=Math.min(1,Math.max(0,retries))||![408,500,502,503,504].includes(response.status)||deadline-Date.now()<2000)throw failure;
-    transientRetries++;await sleep(800+Math.floor(Math.random()*200));
-  }
+    if (
+    transientRetries >= maxRetries ||
+    ![408, 500, 502, 503, 504].includes(response.status) ||
+    deadline - Date.now() < 2500
+    ) {
+    throw failure;
+    }
+
+    const delay = Math.min(4000, 800 * (2 ** transientRetries));
+
+    transientRetries++;
+
+    await sleep(delay + Math.floor(Math.random() * 250));
+}
   const result=await response.json();
   const text=(gemini?result.candidates?.[0]?.content?.parts?.filter(p=>!p.thought).map(p=>p.text||'').join(''):result.choices?.[0]?.message?.content)?.trim();
   if(!text)throw new Error('AI returned an empty response.');
