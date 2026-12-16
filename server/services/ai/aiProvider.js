@@ -31,7 +31,7 @@ function providerError(name,status,detail={}) {
   return Object.assign(new Error(`${name.toUpperCase()} HTTP ${status}: ${hint}`),{statusCode:status===429?429:status>=500||status===408?503:502,providerStatus:status});
 }
 const sleep = ms => new Promise(resolve=>setTimeout(resolve,ms));
-async function generate(system,data,{json=true,timeout=60000,maxTokens,schema,retries=0}={}) {
+async function generate(system,data,{json=true,timeout=60000,maxTokens,schema,retries=2}={}) {
   const s=settings();
   if(!s.key||!s.model) throw Object.assign(new Error('Configure the selected AI provider key and model in server/.env.'),{statusCode:503});
   const gemini=s.name==='gemini';
@@ -47,7 +47,9 @@ async function generate(system,data,{json=true,timeout=60000,maxTokens,schema,re
     let transientRetries = 0;
     const maxRetries = Math.min(2, Math.max(0, Number(retries) || 0));
   for(;;){
-    try{response=await fetch(url,{method:'POST',headers,body:JSON.stringify(body),signal:AbortSignal.timeout(Math.max(1,deadline-Date.now()))});}
+    try{response=await fetch(url,{method:'POST',headers,body:JSON.stringify(body),signal:AbortSignal.timeout(
+  Math.min(8000, Math.max(1, deadline - Date.now()))
+)});}
     catch (error) {
     if (transientRetries >= maxRetries || deadline - Date.now() < 2500) {
     throw Object.assign(
